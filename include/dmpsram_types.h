@@ -22,6 +22,7 @@ typedef enum
 {
     dmpsram_mode_octal = 0,          /**< 8 data lines, DDR (AP Memory, ESP32-S3R8 / FN16R8) */
     dmpsram_mode_quad,               /**< 4 data lines, the chip in the QPI mode (APS6404, ESP-PSRAM64H, 64 Mbit) */
+    dmpsram_mode_hex,                /**< 16 data lines, DDR (AP Memory inside the ESP32-P4) */
 } dmpsram_mode_t;
 
 #endif /* DMPSRAM_TYPES_H */

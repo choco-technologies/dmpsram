@@ -41,6 +41,13 @@
 #define OCTAL_READ_DUMMY_CYCLES     10
 #define OCTAL_WRITE_DUMMY_CYCLES    5
 #define OCTAL_VENDOR_ID_AP          0xD
+/* The sixteen-line chip at the clocks up to 20 MHz (ESP-IDF's values for them): the registers are reached on eight lines */
+#define HEX_REG_DUMMY_CYCLES        4
+#define HEX_READ_DUMMY_CYCLES       9
+#define HEX_WRITE_DUMMY_CYCLES      4
+#define HEX_MR0_READ_LATENCY        2
+#define HEX_MR4_WRITE_LATENCY       2
+#define HEX_MR8                     (0x3U /* 2 kB burst */ | (1U << 3) /* across the page */ | (1U << 6) /* x16 */)
 #define OCTAL_MR0_READ_LATENCY      2       /* the read latency code (10 cycles at the clocks up to 66 MHz) */
 
 /**
@@ -74,7 +81,8 @@ static void read_config_parameters(dmdrvi_context_t context, dmini_context_t con
 {
     const char *section = "dmpsram";
     const char *mode = dmini_get_string(config, section, "mode", "octal");
-    context->config.mode           = strcmp(mode, "quad") == 0 ? dmpsram_mode_quad : dmpsram_mode_octal;
+    context->config.mode           = strcmp(mode, "quad") == 0 ? dmpsram_mode_quad
+                                   : strcmp(mode, "hex") == 0 ? dmpsram_mode_hex : dmpsram_mode_octal;
     context->config.heap_usage     = string_to_heap_usage(dmini_get_string(config, section, "heap_usage", "none"));
     context->qspi                  = (dmqspi_instance_t)dmini_get_int(config, section, "qspi_instance", 1);
     context->config.heap_alignment = (uint32_t)dmini_get_int(config, section, "heap_alignment", 16);
@@ -134,7 +142,7 @@ static int quad_bring_up(dmqspi_instance_t qspi, uint32_t *id_out)
 }
 
 /** A mode register of the octal chip (the 32-bit address is the number of the register): `bytes` of it read or written. */
-static int octal_register(dmqspi_instance_t qspi, bool write, uint32_t reg, uint8_t *data, uint32_t bytes)
+static int mode_register(dmqspi_instance_t qspi, bool write, uint32_t reg, uint8_t *data, uint32_t bytes, uint8_t read_dummy)
 {
     dmqspi_transfer2_t t;
     memset(&t, 0, sizeof(t));
@@ -144,7 +152,7 @@ static int octal_register(dmqspi_instance_t qspi, bool write, uint32_t reg, uint
     t.cmd.cmd.address = reg;
     t.cmd.cmd.address_lines = dmqspi_lines_8;
     t.cmd.cmd.address_size = dmqspi_addr_32bit;
-    t.cmd.cmd.dummy_cycles = write ? 0 : OCTAL_READ_DUMMY_CYCLES;
+    t.cmd.cmd.dummy_cycles = write ? 0 : read_dummy;
     t.cmd.cmd.data_lines = dmqspi_lines_8;
     t.cmd.cmd.data_size = bytes;
     t.cmd.cmd.ddr = true;
@@ -158,18 +166,18 @@ static int octal_register(dmqspi_instance_t qspi, bool write, uint32_t reg, uint
 static int octal_bring_up(dmqspi_instance_t qspi, uint8_t mr[6])
 {
     uint8_t reg[2] = { 0 };
-    int ret = octal_register(qspi, false, 0x0U, reg, 2U);                   /* MR0, MR1 */
+    int ret = mode_register(qspi, false, 0x0U, reg, 2U, OCTAL_READ_DUMMY_CYCLES);                   /* MR0, MR1 */
     if (ret != 0) return ret;
     /* read latency, fixed latency, drive strength: MR0 (the next byte of the 16 bits is MR1, read-only) */
     reg[0] = (uint8_t)((reg[0] & ~0x3FU) | (0U /* drive strength */) | (OCTAL_MR0_READ_LATENCY << 2) | (1U << 5 /* fixed latency */));
-    ret = octal_register(qspi, true, 0x0U, reg, 2U);
+    ret = mode_register(qspi, true, 0x0U, reg, 2U, OCTAL_READ_DUMMY_CYCLES);
     if (ret != 0) return ret;
 
     memset(mr, 0, 6);
-    ret = octal_register(qspi, false, 0x0U, &mr[0], 2U);                    /* MR0, MR1 */
-    if (ret == 0) ret = octal_register(qspi, false, 0x2U, &mr[2], 2U);      /* MR2, MR3 */
-    if (ret == 0) ret = octal_register(qspi, false, 0x4U, &mr[4], 1U);      /* MR4 */
-    if (ret == 0) ret = octal_register(qspi, false, 0x8U, &mr[5], 1U);      /* MR8 */
+    ret = mode_register(qspi, false, 0x0U, &mr[0], 2U, OCTAL_READ_DUMMY_CYCLES);                    /* MR0, MR1 */
+    if (ret == 0) ret = mode_register(qspi, false, 0x2U, &mr[2], 2U, OCTAL_READ_DUMMY_CYCLES);      /* MR2, MR3 */
+    if (ret == 0) ret = mode_register(qspi, false, 0x4U, &mr[4], 1U, OCTAL_READ_DUMMY_CYCLES);      /* MR4 */
+    if (ret == 0) ret = mode_register(qspi, false, 0x8U, &mr[5], 1U, OCTAL_READ_DUMMY_CYCLES);      /* MR8 */
     if (ret != 0) return ret;
 
     if ((mr[1] & 0x1FU) != OCTAL_VENDOR_ID_AP)
@@ -178,7 +186,7 @@ static int octal_bring_up(dmqspi_instance_t qspi, uint8_t mr[6])
     return size != 0U ? (int)size : -ENODEV;
 }
 
-static int octal_map(dmqspi_instance_t qspi, dmqspi_map_info_t *info)
+static int ddr_map(dmqspi_instance_t qspi, uint8_t read_dummy, uint8_t write_dummy, dmqspi_map_info_t *info)
 {
     dmqspi_map_request_t request;
     memset(&request, 0, sizeof(request));
@@ -188,7 +196,7 @@ static int octal_map(dmqspi_instance_t qspi, dmqspi_map_info_t *info)
     rd->cmd.instruction_lines = dmqspi_lines_8;
     rd->cmd.address_lines = dmqspi_lines_8;
     rd->cmd.address_size = dmqspi_addr_32bit;
-    rd->cmd.dummy_cycles = OCTAL_READ_DUMMY_CYCLES;
+    rd->cmd.dummy_cycles = read_dummy;
     rd->cmd.data_lines = dmqspi_lines_8;
     rd->cmd.ddr = true;
 
@@ -198,11 +206,42 @@ static int octal_map(dmqspi_instance_t qspi, dmqspi_map_info_t *info)
     wr->cmd.instruction_lines = dmqspi_lines_8;
     wr->cmd.address_lines = dmqspi_lines_8;
     wr->cmd.address_size = dmqspi_addr_32bit;
-    wr->cmd.dummy_cycles = OCTAL_WRITE_DUMMY_CYCLES;
+    wr->cmd.dummy_cycles = write_dummy;
     wr->cmd.data_lines = dmqspi_lines_8;
     wr->cmd.ddr = true;
     request.writable = true;
     return dmqspi_map(qspi, &request, info);
+}
+
+/** The sixteen-line chip: as the octal one, with other latencies. Returns its size or a negative errno; `mr` as octal_bring_up(). */
+static int hex_bring_up(dmqspi_instance_t qspi, uint8_t mr[6])
+{
+    uint8_t reg[2] = { 0 };
+    int ret = mode_register(qspi, false, 0x0U, reg, 2U, HEX_REG_DUMMY_CYCLES);             /* MR0, MR1 */
+    if (ret != 0) return ret;
+    reg[0] = (uint8_t)((reg[0] & ~0x3FU) | (HEX_MR0_READ_LATENCY << 2) | (1U << 5 /* fixed latency */));
+    ret = mode_register(qspi, true, 0x0U, reg, 2U, HEX_REG_DUMMY_CYCLES);
+    if (ret == 0) ret = mode_register(qspi, false, 0x4U, reg, 2U, HEX_REG_DUMMY_CYCLES);   /* MR4 */
+    if (ret != 0) return ret;
+    reg[0] = (uint8_t)((reg[0] & 0x1FU) | (HEX_MR4_WRITE_LATENCY << 5));
+    ret = mode_register(qspi, true, 0x4U, reg, 2U, HEX_REG_DUMMY_CYCLES);
+    if (ret == 0) ret = mode_register(qspi, false, 0x8U, reg, 2U, HEX_REG_DUMMY_CYCLES);   /* MR8 */
+    if (ret != 0) return ret;
+    reg[0] = (uint8_t)((reg[0] & ~0x4FU) | HEX_MR8);
+    ret = mode_register(qspi, true, 0x8U, reg, 2U, HEX_REG_DUMMY_CYCLES);
+
+    memset(mr, 0, 6);
+    if (ret == 0) ret = mode_register(qspi, false, 0x0U, &mr[0], 2U, HEX_REG_DUMMY_CYCLES);
+    if (ret == 0) ret = mode_register(qspi, false, 0x2U, &mr[2], 2U, HEX_REG_DUMMY_CYCLES);
+    if (ret == 0) ret = mode_register(qspi, false, 0x4U, &mr[4], 1U, HEX_REG_DUMMY_CYCLES);
+    if (ret == 0) ret = mode_register(qspi, false, 0x8U, &mr[5], 1U, HEX_REG_DUMMY_CYCLES);
+    if (ret != 0) return ret;
+
+    if ((mr[1] & 0x1FU) != OCTAL_VENDOR_ID_AP)
+        return -ENODEV;
+    uint32_t density = mr[2] & 0x7U;
+    uint32_t size = density == 0x6U ? 64U << 20 : dmpsram_octal_chip_size(density);
+    return size != 0U ? (int)size : -ENODEV;
 }
 
 /** The window the CPU reads and writes the chip through: the commands the controller sends for the accesses. */
@@ -291,21 +330,23 @@ static int start(dmdrvi_context_t context)
     else
     {
         uint8_t mr[6];
-        chip = octal_bring_up(qspi, mr);
+        chip = c->mode == dmpsram_mode_hex ? hex_bring_up(qspi, mr) : octal_bring_up(qspi, mr);
         if (chip == -ENODEV)
         {
             DMOD_LOG_ERROR("PSRAM: no answer of the chip (vendor id 0x%02X, expected 0x%02X)\n", (unsigned)(mr[1] & 0x1FU), (unsigned)OCTAL_VENDOR_ID_AP);
         }
         else if (chip > 0)
         {
-            DMOD_LOG_INFO("PSRAM: octal chip, vendor 0x%02X, density 0x%02X (%u MB), MR0 0x%02X, MR3 0x%02X\n", (unsigned)(mr[1] & 0x1FU),
-                (unsigned)(mr[2] & 0x7U), (unsigned)((uint32_t)chip >> 20), (unsigned)mr[0], (unsigned)mr[3]);
+            DMOD_LOG_INFO("PSRAM: %s chip, vendor 0x%02X, density 0x%02X (%u MB), MR0 0x%02X, MR3 0x%02X, MR8 0x%02X\n", c->mode == dmpsram_mode_hex ? "x16" : "octal", (unsigned)(mr[1] & 0x1FU),
+                (unsigned)(mr[2] & 0x7U), (unsigned)((uint32_t)chip >> 20), (unsigned)mr[0], (unsigned)mr[3], (unsigned)mr[5]);
         }
     }
     if (chip <= 0)
         return chip < 0 ? chip : -ENODEV;
 
-    int ret = c->mode == dmpsram_mode_quad ? quad_map(qspi, &window) : octal_map(qspi, &window);
+    int ret = c->mode == dmpsram_mode_quad ? quad_map(qspi, &window)
+            : c->mode == dmpsram_mode_hex ? ddr_map(qspi, HEX_READ_DUMMY_CYCLES, HEX_WRITE_DUMMY_CYCLES, &window)
+            : ddr_map(qspi, OCTAL_READ_DUMMY_CYCLES, OCTAL_WRITE_DUMMY_CYCLES, &window);
     if (ret != 0)
     {
         DMOD_LOG_ERROR("PSRAM: the controller could not map the chip (%d)\n", ret);
