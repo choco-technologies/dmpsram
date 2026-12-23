@@ -28,7 +28,7 @@ driver_order=-5
 
 [dmpsram]
 qspi_instance=1         ; the controller (dmqspi) the chip is wired to
-mode=octal              ; octal | quad
+mode=octal              ; octal | quad | hex (x16, ESP32-P4)
 heap_usage=heap         ; none | heap | tagged
 heap_alignment=16
 verify=on
