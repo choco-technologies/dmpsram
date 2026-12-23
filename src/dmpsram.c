@@ -41,12 +41,12 @@
 #define OCTAL_READ_DUMMY_CYCLES     10
 #define OCTAL_WRITE_DUMMY_CYCLES    5
 #define OCTAL_VENDOR_ID_AP          0xD
-/* The sixteen-line chip at the clocks up to 20 MHz (ESP-IDF's values for them): the registers are reached on eight lines */
-#define HEX_REG_DUMMY_CYCLES        4
-#define HEX_READ_DUMMY_CYCLES       9
-#define HEX_WRITE_DUMMY_CYCLES      4
-#define HEX_MR0_READ_LATENCY        2
-#define HEX_MR4_WRITE_LATENCY       2
+/* The sixteen-line chip: ESP-IDF's latencies for 200 MHz, which hold at every lower clock too. The registers are on eight lines */
+#define HEX_REG_DUMMY_CYCLES        6
+#define HEX_READ_DUMMY_CYCLES       13
+#define HEX_WRITE_DUMMY_CYCLES      6
+#define HEX_MR0_READ_LATENCY        4
+#define HEX_MR4_WRITE_LATENCY       1
 #define HEX_MR8                     (0x3U /* 2 kB burst */ | (1U << 3) /* across the page */ | (1U << 6) /* x16 */)
 #define OCTAL_MR0_READ_LATENCY      2       /* the read latency code (10 cycles at the clocks up to 66 MHz) */
 
