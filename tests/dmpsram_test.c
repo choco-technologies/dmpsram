@@ -45,6 +45,8 @@ DMOD_TEST_STEP(validate_rejects_bad_configurations)
     DMOD_TEST_EXPECT_FALSE(dmpsram_config_valid(c.mode, c.heap_usage, c.heap_alignment));
     c.heap_usage = dmpsram_heap_usage_none;      /* no heap: the alignment does not matter */
     DMOD_TEST_EXPECT_TRUE(dmpsram_config_valid(c.mode, c.heap_usage, c.heap_alignment));
-    c.mode = (dmpsram_mode_t)2;
+    c.mode = dmpsram_mode_hex;
+    DMOD_TEST_EXPECT_TRUE(dmpsram_config_valid(c.mode, c.heap_usage, c.heap_alignment));
+    c.mode = (dmpsram_mode_t)3;
     DMOD_TEST_EXPECT_FALSE(dmpsram_config_valid(c.mode, c.heap_usage, c.heap_alignment));
 }
