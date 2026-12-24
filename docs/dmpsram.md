@@ -30,13 +30,13 @@ flash_size=8388608              ; the size of the chip: the window of the memory
 driver_name=dmpsram
 driver_order=-5
 qspi_instance=1                 ; the `instance` of the controller section
-mode=quad                       ; quad | octal (default: octal)
+mode=quad                       ; quad | octal | hex (default: octal)
 heap_usage=heap                 ; none | heap | tagged
 heap_alignment=16
 verify=on
 ```
 
-`data_lines` of the controller and `mode` of the chip have to agree (4 - quad, 8 - octal).
+`data_lines` of the controller and `mode` of the chip have to agree (4 - quad, 8 - octal, 16 - hex: the x16 chip inside the ESP32-P4, whose registers are reached on eight lines).
 
 ## What the driver does
 

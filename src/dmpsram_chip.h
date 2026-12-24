@@ -49,7 +49,7 @@ static inline uint32_t dmpsram_octal_chip_size(uint32_t density)
 /** Whether the mode, the heap usage and its alignment make a configuration the driver can run. */
 static inline bool dmpsram_config_valid(dmpsram_mode_t mode, dmpsram_heap_usage_t heap_usage, uint32_t heap_alignment)
 {
-    if (mode != dmpsram_mode_octal && mode != dmpsram_mode_quad)
+    if (mode != dmpsram_mode_octal && mode != dmpsram_mode_quad && mode != dmpsram_mode_hex)
         return false;
     if (heap_usage > dmpsram_heap_usage_tagged)
         return false;
